@@ -5,161 +5,11 @@
   * { margin: 0; padding: 0; cursor: none; }
   html, body { overflow: hidden; background: transparent; width: 100%; height: 100%; }
   canvas { display: block; position: relative; z-index: 10; }
-  #stats {
-    position: fixed;
-    top: 20px;
-    left: 20px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    background: rgba(94, 0, 0, 0.88);
-    border: 1px solid rgba(245, 196, 0, 0.25);
-    border-radius: 24px;
-    padding: 12px 22px 16px 12px;
-    pointer-events: auto;
-    z-index: 20;
-    transform: scale(0.93);
-    transform-origin: left top;
-    opacity: 0;
-    transition: opacity 0.3s ease;
-    box-shadow: 0 4px 24px rgba(0,0,0,0.5);
-    cursor: default;
-  }
-  #stats-main-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-  #grab-btn {
-    pointer-events: auto;
-    cursor: pointer;
-    padding: 10px 0;
-    background: rgba(245, 196, 0, 0.9);
-    border: none;
-    border-radius: 14px;
-    font-family: "Georgia", serif;
-    font-size: 20px;
-    font-weight: bold;
-    text-transform: uppercase;
-    color: rgba(80, 0, 0, 0.95);
-    letter-spacing: 1px;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.4);
-  }
-  #grab-btn:hover {
-    background: rgba(255, 215, 50, 1.0);
-  }
-  #grab-btn:active {
-    background: rgba(220, 160, 0, 1.0);
-  }
-  #stats.visible { opacity: 1; }
-  #stats-logo {
-    height: 150px;
-    width: auto;
-    object-fit: contain;
-    flex-shrink: 0;
-    margin-right: 6px;
-  }
-  #stats-divider {
-    width: 1px;
-    height: 120px;
-    background: rgba(82, 82, 82, 0.12);
-    flex-shrink: 0;
-  }
-  #stats-content {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    justify-content: center;
-  }
-  .stat-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .stat-label {
-    font-family: "Georgia", serif;
-    font-size: 36px;
-    font-weight: bold;
-    letter-spacing: 1px;
-    color: rgba(0, 0, 0, 0.87);
-    text-transform: uppercase;
-    min-width: 120px;
-  }
-  .stat-value {
-    font-family: "60s Scoreboard";
-    font-size: 64px;
-    color: #F5C400;
-    line-height: 0.9;
-    min-width: 42px;
-    text-align: right;
-  }
-  #vol-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 0 2px;
-  }
-  #vol-label {
-    font-family: "Georgia", serif;
-    font-size: 14px;
-    font-weight: bold;
-    color: rgba(245, 196, 0, 0.8);
-    text-transform: uppercase;
-    letter-spacing: 1px;
-    flex-shrink: 0;
-    pointer-events: none;
-    user-select: none;
-  }
-  #vol-slider {
-    -webkit-appearance: none;
-    appearance: none;
-    flex: 1;
-    height: 6px;
-    border-radius: 3px;
-    outline: none;
-    cursor: pointer;
-    pointer-events: auto;
-  }
-  #vol-slider::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    background: rgba(245, 196, 0, 0.9);
-    cursor: pointer;
-    box-shadow: 0 1px 4px rgba(0,0,0,0.5);
-  }
-  #vol-slider::-webkit-slider-thumb:hover {
-    background: rgba(255, 215, 50, 1.0);
-  }
   @font-face { font-family: 'BubbleCartoon'; src: url('fonts/BD_Cartoon_Shout.ttf') format('truetype'); font-display: swap; }
-  @font-face { font-family: '60s Scoreboard'; src: url('fonts/60s%20Scoreboard.ttf') format('truetype'); font-display: swap; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="stats">
-  <div id="stats-main-row">
-    <img id="stats-logo" src="assets/openwhip.png" alt="OpenWhip">
-    <div id="stats-divider"></div>
-    <div id="stats-content">
-      <div class="stat-row">
-        <span class="stat-label">Session:</span>
-        <span class="stat-value" id="stat-session">0</span>
-      </div>
-      <div class="stat-row">
-        <span class="stat-label">All&nbsp;Time:</span>
-        <span class="stat-value" id="stat-total">0</span>
-      </div>
-    </div>
-  </div>
-  <button id="grab-btn">Grab Whip</button>
-  <div id="vol-row">
-    <span id="vol-label">Vol</span>
-    <input type="range" id="vol-slider" min="0" max="100" value="100">
-  </div>
-</div>
 <script>
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -243,11 +93,14 @@ let isMuted = false;
 document.addEventListener('mousemove', e => {
   mouseX = e.clientX;
   mouseY = e.clientY;
-  if (!whip || dropping) updateMouseIgnore();
 });
-document.addEventListener('mouseleave', () => {
-  if (!whip || dropping) window.bridge.setIgnoreMouseEvents(true, { forward: true });
-});
+
+// Every display's rectangle in this window's coordinates (sent by the main process).
+// The whip only bounces off edges that don't continue onto another display.
+let displayRects = null;
+// Whip drawn by a neighbouring display's overlay that pokes onto this display.
+let ghostPts = null;
+let ghostTime = 0;
 
 // ── Whip creation ───────────────────────────────────────────────────────────
 function spawnWhip(mx, my) {
@@ -415,43 +268,44 @@ function capSegmentStretch() {
   }
 }
 
+/** Closest point on any display to p, or null if p is already on one. */
+function nearestOnScreen(p) {
+  const rects = displayRects && displayRects.length ? displayRects : [{ x: 0, y: 0, w: W, h: H }];
+  let best = null, bestD = Infinity;
+  for (const r of rects) {
+    const cx = clamp(p.x, r.x, r.x + r.w);
+    const cy = clamp(p.y, r.y, r.y + r.h);
+    const d = (cx - p.x) * (cx - p.x) + (cy - p.y) * (cy - p.y);
+    if (d === 0) return null;
+    if (d < bestD) { bestD = d; best = { x: cx, y: cy }; }
+  }
+  return best;
+}
+
 function applyWallCollisions() {
   if (!whip || dropping) return; // disable collisions while dropping
   const start = 1; // keep pinned handle untouched
   for (let i = start; i < whip.length; i++) {
     const p = whip[i];
+    const t = nearestOnScreen(p);
+    if (!t) continue;
     let vx = p.x - p.px;
     let vy = p.y - p.py;
-    let hit = false;
 
-    if (p.x < 0) {
-      p.x = 0;
-      if (vx < 0) vx = -vx * P.wallBounce;
+    if (t.x !== p.x) {
+      // Bounce only if still moving outward.
+      if (Math.sign(vx) === Math.sign(p.x - t.x)) vx = -vx * P.wallBounce;
       vy *= P.wallFriction;
-      hit = true;
-    } else if (p.x > W) {
-      p.x = W;
-      if (vx > 0) vx = -vx * P.wallBounce;
-      vy *= P.wallFriction;
-      hit = true;
+    }
+    if (t.y !== p.y) {
+      if (Math.sign(vy) === Math.sign(p.y - t.y)) vy = -vy * P.wallBounce;
+      vx *= P.wallFriction;
     }
 
-    if (p.y < 0) {
-      p.y = 0;
-      if (vy < 0) vy = -vy * P.wallBounce;
-      vx *= P.wallFriction;
-      hit = true;
-    } else if (p.y > H) {
-      p.y = H;
-      if (vy > 0) vy = -vy * P.wallBounce;
-      vx *= P.wallFriction;
-      hit = true;
-    }
-
-    if (hit) {
-      p.px = p.x - vx;
-      p.py = p.y - vy;
-    }
+    p.x = t.x;
+    p.y = t.y;
+    p.px = p.x - vx;
+    p.py = p.y - vy;
   }
 }
 
@@ -532,8 +386,7 @@ function update() {
     whip = null;
     dropping = false;
     shoutBubble = null;
-    updateButton();
-    updateMouseIgnore();
+    whipChanged();
   }
   prevMouseX = mouseX;
   prevMouseY = mouseY;
@@ -543,12 +396,18 @@ function update() {
 function draw() {
   ctx.clearRect(0, 0, W, H);
 
-  // Near-invisible fill so the window captures mouse events on Windows
-  ctx.fillStyle = `rgba(0,0,0,${P.bgAlpha})`;
-  ctx.fillRect(0, 0, W, H);
+  if (whip && !dropping) {
+    // Near-invisible fill so the window captures mouse events on Windows
+    ctx.fillStyle = `rgba(0,0,0,${P.bgAlpha})`;
+    ctx.fillRect(0, 0, W, H);
+  }
 
-  if (!whip) return;
+  if (ghostPts && Date.now() - ghostTime > 250) ghostPts = null; // owner went quiet
+  if (ghostPts) drawWhip(ghostPts);
+  if (whip) drawWhip(whip);
+}
 
+function drawWhip(whip) {
   // White: thin halo on full spline, then extra thickness only over handle links.
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -727,94 +586,135 @@ function drawShoutBubble() {
 }
 
 // ── Main loop ───────────────────────────────────────────────────────────────
+let canvasClean = false;
 function loop() {
   update();
-  draw();
-  drawShoutBubble();
+  if (whip || ghostPts || shoutBubble) {
+    draw();
+    drawShoutBubble();
+    canvasClean = false;
+    if (whip && multiDisplay()) sendWhipFrame();
+  } else if (!canvasClean) {
+    // Idle overlays on other displays: clear once, then stop repainting.
+    ctx.clearRect(0, 0, W, H);
+    canvasClean = true;
+  }
   requestAnimationFrame(loop);
 }
 loop();
 
-// ── Stats HUD & button ───────────────────────────────────────────────────────
-const statsEl     = document.getElementById('stats');
-const statSession = document.getElementById('stat-session');
-const statTotal   = document.getElementById('stat-total');
-const grabBtn     = document.getElementById('grab-btn');
-const volSlider   = document.getElementById('vol-slider');
+// ── Whip ownership (coordinated by the main process) ───────────────────────
+const multiDisplay = () => displayRects && displayRects.length > 1;
 
-function updateButton() {
-  grabBtn.textContent = (whip && !dropping) ? 'Drop Whip' : 'Grab Whip';
+function sendWhipFrame() {
+  const flat = new Array(whip.length * 2);
+  for (let i = 0; i < whip.length; i++) {
+    flat[i * 2] = whip[i].x;
+    flat[i * 2 + 1] = whip[i].y;
+  }
+  window.bridge.sendWhipFrame(flat);
 }
 
-function updateMouseIgnore() {
-  if (whip && !dropping) {
-    window.bridge.setIgnoreMouseEvents(false, {});
-    return;
+let reportedState = null;
+let ignoringMouse = null;
+
+/** Sync mouse capture + tell the main process whenever the whip changes state. */
+function whipChanged() {
+  const held = !!whip && !dropping;
+  if (held !== !ignoringMouse) {
+    ignoringMouse = !held;
+    // While held, capture the mouse so clicks don't land in apps underneath.
+    window.bridge.setIgnoreMouseEvents(!held, held ? {} : { forward: true });
   }
-  const r = statsEl.getBoundingClientRect();
-  const over = mouseX >= r.left && mouseX <= r.right && mouseY >= r.top && mouseY <= r.bottom;
-  window.bridge.setIgnoreMouseEvents(!over, { forward: true });
+  const state = !whip ? 'none' : dropping ? 'dropping' : 'held';
+  if (state !== reportedState) {
+    reportedState = state;
+    window.bridge.reportWhipState(state);
+    if (state === 'none' && multiDisplay()) window.bridge.sendWhipFrame(null);
+  }
 }
 
-grabBtn.addEventListener('click', () => {
-  if (whip && !dropping) {
-    dropping = true;
-    shoutBubble = null;
-    updateButton();
-  } else if (!whip) {
-    shoutBubble = null;
-    mouseX = W / 2;
-    mouseY = H * 0.55;
-    whip = spawnWhip(mouseX, mouseY);
-    dropping = false;
-    prevMouseX = mouseX;
-    prevMouseY = mouseY;
-    handleAngle = P.baseTargetAngle;
-    handleAngVel = 0;
-    updateButton();
-    updateMouseIgnore();
-  }
+function takeWhip(pts, x, y) {
+  ghostPts = null;
+  shoutBubble = null;
+  whip = pts;
+  dropping = false;
+  mouseX = prevMouseX = x;
+  mouseY = prevMouseY = y;
+  whipChanged();
+}
+
+window.bridge.onSpawnWhip(({ x, y }) => {
+  if (whip) return;
+  handleAngle = P.baseTargetAngle;
+  handleAngVel = 0;
+  takeWhip(spawnWhip(x, y), x, y);
 });
 
-window.bridge.onCountUpdate(({ session, total }) => {
-  statSession.textContent = session;
-  statTotal.textContent   = total;
+window.bridge.onDropRequest(() => {
+  if (!whip || dropping) return;
+  dropping = true;
+  shoutBubble = null;
+  whipChanged();
 });
 
-// ── IPC from main process ───────────────────────────────────────────────────
+// Cursor moved to another display: hand our whip over (main translates coordinates).
+window.bridge.onReleaseWhip(() => {
+  if (!whip || dropping) { window.bridge.handOffWhip(null); return; }
+  window.bridge.handOffWhip({
+    points: whip.map(p => ({ x: p.x, y: p.y, px: p.px, py: p.py })),
+    handleAngle, handleAngVel, whipSpawnTime, lastCrackTime,
+  });
+  whip = null;
+  dropping = false;
+  reportedState = 'none'; // ownership moved; don't report a drop
+  whipChanged();
+});
+
+window.bridge.onAdoptWhip(state => {
+  handleAngle = state.handleAngle;
+  handleAngVel = state.handleAngVel;
+  whipSpawnTime = state.whipSpawnTime;
+  lastCrackTime = state.lastCrackTime;
+  reportedState = null;
+  takeWhip(state.points, state.mouse.x, state.mouse.y);
+  // Pretend the mouse came from where the handle was, so aim momentum carries over.
+  prevMouseX = state.points[0].x;
+  prevMouseY = state.points[0].y;
+});
+
+window.bridge.onGhost(flat => {
+  if (!flat) { ghostPts = null; return; }
+  const pts = [];
+  for (let i = 0; i < flat.length; i += 2) pts.push({ x: flat[i], y: flat[i + 1] });
+  ghostPts = pts;
+  ghostTime = Date.now();
+});
+
+window.bridge.onCursor(({ x, y }) => {
+  mouseX = x;
+  mouseY = y;
+});
+
+window.bridge.onLayout(({ rects }) => { displayRects = rects; });
+
+// Hide from the tray: remove the whip immediately.
 window.bridge.onDropWhip(() => {
   whip = null;
   dropping = false;
   shoutBubble = null;
-  updateButton();
-  updateMouseIgnore();
+  ghostPts = null;
+  whipChanged();
 });
 
 window.bridge.onLastPhrase(phrase => setShoutBubble(phrase));
 window.bridge.onVolumeUpdate(({ volume, muted }) => {
   _volume = volume;
   _muted = muted;
-  volSlider.value = Math.round(volume * 100);
-  updateSliderFill();
 });
 
-function updateSliderFill() {
-  const pct = volSlider.value + '%';
-  volSlider.style.background =
-    `linear-gradient(to right, rgba(245,196,0,0.85) 0%, rgba(245,196,0,0.85) ${pct}, rgba(255,255,255,0.15) ${pct}, rgba(255,255,255,0.15) 100%)`;
-}
-
-volSlider.addEventListener('input', () => {
-  const v = volSlider.value / 100;
-  _volume = v;
-  updateSliderFill();
-  window.bridge.setVolume(v);
-});
-
-// Show stats panel immediately and enable mouse pass-through on load
-statsEl.classList.add('visible');
-updateSliderFill();
-window.bridge.setIgnoreMouseEvents(true, { forward: true });
+// Start click-through until a whip shows up.
+whipChanged();
 
 </script>
 </body>

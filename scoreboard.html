@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>OpenWhip Scoreboard</title>
+<style>
+  @font-face { font-family: '60s Scoreboard'; src: url('fonts/60s%20Scoreboard.ttf') format('truetype'); font-display: swap; }
+
+  * { margin: 0; padding: 0; box-sizing: content-box; user-select: none; -webkit-user-select: none; }
+  html, body { overflow: hidden; background: transparent; width: 100%; height: 100%; }
+
+  /* #frame is laid out at its natural size, then scaled to fill the window. The
+     margin leaves room for the drop shadow inside the transparent window. */
+  #frame {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: max-content;
+    padding: 10px;
+    transform-origin: 0 0;
+  }
+  #stats {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: rgba(94, 0, 0, 0.88);
+    border: 1px solid rgba(245, 196, 0, 0.25);
+    border-radius: 24px;
+    padding: 12px 22px 16px 12px;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+    box-shadow: 0 3px 10px rgba(0,0,0,0.45);
+    cursor: grab;
+  }
+  #stats.visible { opacity: 1; }
+  #stats.dragging { cursor: grabbing; }
+  #stats-main-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  #grab-btn {
+    cursor: pointer;
+    padding: 10px 0;
+    background: rgba(245, 196, 0, 0.9);
+    border: none;
+    border-radius: 14px;
+    font-family: "Georgia", serif;
+    font-size: 20px;
+    font-weight: bold;
+    text-transform: uppercase;
+    color: rgba(80, 0, 0, 0.95);
+    letter-spacing: 1px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+  }
+  #grab-btn:hover { background: rgba(255, 215, 50, 1.0); }
+  #grab-btn:active { background: rgba(220, 160, 0, 1.0); }
+  #stats-logo {
+    height: 150px;
+    width: auto;
+    object-fit: contain;
+    flex-shrink: 0;
+    margin-right: 6px;
+    pointer-events: none;
+  }
+  #stats-divider {
+    width: 1px;
+    height: 120px;
+    background: rgba(82, 82, 82, 0.12);
+    flex-shrink: 0;
+  }
+  #stats-content {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    justify-content: center;
+  }
+  .stat-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .stat-label {
+    font-family: "Georgia", serif;
+    font-size: 36px;
+    font-weight: bold;
+    letter-spacing: 1px;
+    color: rgba(0, 0, 0, 0.87);
+    text-transform: uppercase;
+    min-width: 120px;
+  }
+  .stat-value {
+    font-family: "60s Scoreboard";
+    font-size: 64px;
+    color: #F5C400;
+    line-height: 0.9;
+    min-width: 42px;
+    text-align: right;
+  }
+  #vol-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 2px;
+    /* keep the slider clear of the resize grip */
+    margin-right: 6px;
+  }
+  #vol-label {
+    font-family: "Georgia", serif;
+    font-size: 14px;
+    font-weight: bold;
+    color: rgba(245, 196, 0, 0.8);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    flex-shrink: 0;
+    pointer-events: none;
+  }
+  #vol-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    flex: 1;
+    height: 6px;
+    border-radius: 3px;
+    outline: none;
+    cursor: pointer;
+  }
+  #vol-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: rgba(245, 196, 0, 0.9);
+    cursor: pointer;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.5);
+  }
+  #vol-slider::-webkit-slider-thumb:hover { background: rgba(255, 215, 50, 1.0); }
+
+  /* Bottom-right resize grip (aspect ratio is locked by the main process). */
+  #resize-grip {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    width: 20px;
+    height: 20px;
+    cursor: nwse-resize;
+    opacity: 0.45;
+    transition: opacity 0.15s ease;
+    background:
+      linear-gradient(135deg,
+        transparent 0 52%, rgba(245,196,0,0.95) 52% 60%,
+        transparent 60% 70%, rgba(245,196,0,0.95) 70% 78%,
+        transparent 78% 88%, rgba(245,196,0,0.95) 88% 96%,
+        transparent 96%);
+    border-bottom-right-radius: 18px;
+  }
+  #stats:hover #resize-grip, #resize-grip.active { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="frame">
+  <div id="stats">
+    <div id="stats-main-row">
+      <img id="stats-logo" src="assets/openwhip.png" alt="OpenWhip" draggable="false">
+      <div id="stats-divider"></div>
+      <div id="stats-content">
+        <div class="stat-row">
+          <span class="stat-label">Session:</span>
+          <span class="stat-value" id="stat-session">0</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">All&nbsp;Time:</span>
+          <span class="stat-value" id="stat-total">0</span>
+        </div>
+      </div>
+    </div>
+    <button id="grab-btn">Grab Whip</button>
+    <div id="vol-row">
+      <span id="vol-label">Vol</span>
+      <input type="range" id="vol-slider" min="0" max="100" value="100">
+    </div>
+    <div id="resize-grip" title="Drag to resize"></div>
+  </div>
+</div>
+<script>
+const frame       = document.getElementById('frame');
+const statsEl     = document.getElementById('stats');
+const statSession = document.getElementById('stat-session');
+const statTotal   = document.getElementById('stat-total');
+const grabBtn     = document.getElementById('grab-btn');
+const volSlider   = document.getElementById('vol-slider');
+const grip        = document.getElementById('resize-grip');
+
+// ── Scale content to the window ─────────────────────────────────────────────
+// The main process sizes the window as (natural size × scale), so scaling by
+// width alone fills it exactly.
+let natural = { w: 0, h: 0 };
+
+function applyScale() {
+  if (!natural.w) return;
+  frame.style.transform = `scale(${window.innerWidth / natural.w})`;
+}
+
+function measure() {
+  // offsetWidth/Height ignore the CSS transform, so this is the unscaled size.
+  const w = frame.offsetWidth, h = frame.offsetHeight;
+  if (!w || !h || (w === natural.w && h === natural.h)) return;
+  natural = { w, h };
+  applyScale();
+  window.bridge.reportNaturalSize(natural);
+}
+
+new ResizeObserver(measure).observe(frame);
+window.addEventListener('resize', applyScale);
+document.fonts.ready.then(measure);
+document.getElementById('stats-logo').addEventListener('load', measure);
+
+// ── Drag to move / grip to resize ───────────────────────────────────────────
+// The main process follows the global cursor while a drag is active, so the
+// window glides across displays without any feedback jitter.
+let dragging = null;
+
+function beginDrag(e, mode, el) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  el.setPointerCapture(e.pointerId);
+  dragging = { mode, el };
+  statsEl.classList.toggle('dragging', mode === 'move');
+  grip.classList.toggle('active', mode === 'resize');
+  window.bridge.dragStart(mode);
+}
+
+function endDrag() {
+  if (!dragging) return;
+  dragging = null;
+  statsEl.classList.remove('dragging');
+  grip.classList.remove('active');
+  window.bridge.dragEnd();
+}
+
+statsEl.addEventListener('pointerdown', e => {
+  if (e.target.closest('button, input, #resize-grip')) return;
+  beginDrag(e, 'move', statsEl);
+});
+grip.addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  beginDrag(e, 'resize', grip);
+});
+for (const el of [statsEl, grip]) {
+  el.addEventListener('pointerup', endDrag);
+  el.addEventListener('pointercancel', endDrag);
+  el.addEventListener('lostpointercapture', endDrag);
+  // Safety net: button already released but we missed the pointerup.
+  el.addEventListener('pointermove', e => { if (dragging && e.buttons === 0) endDrag(); });
+}
+window.addEventListener('blur', endDrag);
+
+// ── Whip button ─────────────────────────────────────────────────────────────
+grabBtn.addEventListener('click', () => window.bridge.toggleWhip());
+window.bridge.onWhipState(state => {
+  grabBtn.textContent = state === 'held' ? 'Drop Whip' : 'Grab Whip';
+});
+
+// ── Counts ──────────────────────────────────────────────────────────────────
+window.bridge.onCountUpdate(({ session, total }) => {
+  statSession.textContent = session;
+  statTotal.textContent   = total;
+});
+
+// ── Volume ──────────────────────────────────────────────────────────────────
+function updateSliderFill() {
+  const pct = volSlider.value + '%';
+  volSlider.style.background =
+    `linear-gradient(to right, rgba(245,196,0,0.85) 0%, rgba(245,196,0,0.85) ${pct}, rgba(255,255,255,0.15) ${pct}, rgba(255,255,255,0.15) 100%)`;
+}
+
+window.bridge.onVolumeUpdate(({ volume }) => {
+  volSlider.value = Math.round(volume * 100);
+  updateSliderFill();
+});
+
+volSlider.addEventListener('input', () => {
+  updateSliderFill();
+  window.bridge.setVolume(volSlider.value / 100);
+});
+
+updateSliderFill();
+statsEl.classList.add('visible');
+measure();
+</script>
+</body>
+</html>

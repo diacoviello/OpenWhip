@@ -34,7 +34,9 @@
     "main.js",
     "preload.js",
     "overlay.html",
+    "scoreboard.html",
     "sounds",
+    "fonts",
     "icon",
     "assets",
     "bin/openwhip.js",
@@ -44,10 +46,58 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron .",
-    "pack": "npm pack"
+    "pack": "npm pack",
+    "build:mac": "node scripts/build-mac.js",
+    "install:mac": "node scripts/build-mac.js --install",
+    "stage": "node scripts/stage-app.js"
   },
   "dependencies": {
     "electron": "^42.1.0",
     "koffi": "^2.9.0"
+  },
+  "devDependencies": {
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.openwhip.app",
+    "productName": "OpenWhip",
+    "copyright": "MIT",
+    "directories": {
+      "app": "out/app",
+      "output": "dist",
+      "buildResources": "icon"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.entertainment",
+      "icon": "icon/AppIcon.icns",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "LSUIElement": true,
+        "NSAppleEventsUsageDescription": "OpenWhip uses System Events to send Ctrl+C and a motivational message to the app you whip."
+      }
+    },
+    "dmg": {
+      "title": "OpenWhip"
+    },
+    "files": [
+      "**/*",
+      "!node_modules{,/**/*}"
+    ]
   }
 }
