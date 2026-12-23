@@ -7,9 +7,14 @@
 <canvas id="c"></canvas>
 <div id="stats">
   <button id="stats-close" title="Close">&#10005;</button>
+  <div class="resize-handle rh-left"   data-dir="l"></div>
+  <div class="resize-handle rh-top"    data-dir="t"></div>
   <div class="resize-handle rh-right"  data-dir="r"></div>
   <div class="resize-handle rh-bottom" data-dir="b"></div>
-  <div class="resize-handle rh-corner" data-dir="br"></div>
+  <div class="resize-handle rh-corner rh-tl" data-dir="tl"></div>
+  <div class="resize-handle rh-corner rh-tr" data-dir="tr"></div>
+  <div class="resize-handle rh-corner rh-bl" data-dir="bl"></div>
+  <div class="resize-handle rh-corner rh-br" data-dir="br"></div>
   <div id="stats-main-row">
     <img id="stats-logo" src="assets/openwhip.png" alt="OpenWhip">
     <div id="stats-divider"></div>
@@ -614,13 +619,35 @@ const grabBtn     = document.getElementById('grab-btn');
 const volSlider   = document.getElementById('vol-slider');
 const closeBtn    = document.getElementById('stats-close');
 
-// Scoreboard scale (drag-to-resize). Persisted so it survives reloads.
+// Scoreboard scale and position (drag to resize/move). Persisted so they survive reloads.
 const SCALE_KEY = 'openwhip-stats-scale';
+const POS_KEY = 'openwhip-stats-pos';
 const MIN_SCALE = 0.5, MAX_SCALE = 3;
 let statsScale = parseFloat(localStorage.getItem(SCALE_KEY)) || 0.93;
-let resizing = null; // 'r' | 'b' | 'br' while dragging a handle, else null
+let statsPos = { x: 20, y: 20 }; // top-left, px
+try {
+  const saved = JSON.parse(localStorage.getItem(POS_KEY));
+  if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) statsPos = { x: saved.x, y: saved.y };
+} catch {}
+let displayChangedAt = 0;
+let panelDrag = null; // state of the current move/resize drag, else null
 
-function applyStatsScale() { statsEl.style.transform = `scale(${statsScale})`; }
+// What is actually shown: the saved layout, shrunk/shifted if needed to fit this display.
+function fittedLayout() {
+  const w = statsEl.offsetWidth || 1, h = statsEl.offsetHeight || 1;
+  const scale = Math.min(statsScale, W / w, H / h);
+  return {
+    scale,
+    x: Math.max(0, Math.min(statsPos.x, W - w * scale)),
+    y: Math.max(0, Math.min(statsPos.y, H - h * scale)),
+  };
+}
+
+function applyStatsLayout() {
+  const { x, y, scale } = fittedLayout();
+  statsEl.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+}
+window.addEventListener('resize', applyStatsLayout);
 
 // ── Flip-card counter (adapted from FlipDown by Peter Butcher) ────────────────
 class FlipCounter {
@@ -726,11 +753,18 @@ document.querySelectorAll('.stat-label').forEach(el => {
 });
 
 function updateButton() {
-  grabBtn.textContent = (whip && !dropping) ? 'Drop Whip' : 'Grab Whip';
+  const held = !!whip && !dropping;
+  grabBtn.textContent = held ? 'Drop Whip' : 'Grab Whip';
+  updateFollowCursor();
+}
+
+// The overlay follows the cursor between displays while something is being carried.
+function updateFollowCursor() {
+  window.bridge.setFollowCursor((!!whip && !dropping) || panelDrag?.mode === 'move');
 }
 
 function updateMouseIgnore() {
-  if (resizing) {
+  if (panelDrag) {
     // Keep capturing the mouse for the whole drag, even outside the panel.
     window.bridge.setIgnoreMouseEvents(false, {});
     return;
@@ -769,6 +803,7 @@ window.bridge.onCountUpdate(({ session, total }) => {
   sessionCounter.set(session, instant);
   totalCounter.set(total, instant);
   _countsInitialised = true;
+  applyStatsLayout(); // extra digits widen the panel
 });
 
 // ── IPC from main process ───────────────────────────────────────────────────
@@ -778,6 +813,21 @@ window.bridge.onDropWhip(() => {
   shoutBubble = null;
   updateButton();
   updateMouseIgnore();
+});
+
+// The overlay jumped to another display: carry the whip over to the cursor there.
+window.bridge.onDisplayChanged(({ x, y }) => {
+  displayChangedAt = Date.now();
+  if (whip) {
+    const dx = x - whip[0].x, dy = y - whip[0].y;
+    for (const p of whip) { p.x += dx; p.px += dx; p.y += dy; p.py += dy; }
+    // Brief pause so the jump itself doesn't count as a crack.
+    whipSpawnTime = Date.now() - P.firstCrackGraceMs + 250;
+  }
+  mouseX = prevMouseX = x;
+  mouseY = prevMouseY = y;
+  if (panelDrag?.mode === 'move') movePanel(x, y);
+  else if (panelDrag) endPanelDrag(); // resize anchor belongs to the old display
 });
 
 window.bridge.onLastPhrase(phrase => setShoutBubble(phrase));
@@ -807,45 +857,79 @@ closeBtn.addEventListener('click', () => {
   whip = null;
   dropping = false;
   shoutBubble = null;
+  updateButton();
   window.bridge.hideOverlay();
 });
 
-// ── Drag-to-resize (uniform scale, anchored at the panel's top-left) ──────────
-function onResizeMove(e) {
-  if (!resizing) return;
-  const r = statsEl.getBoundingClientRect();        // visual box (origin pinned)
-  const nW = statsEl.offsetWidth || 1;              // unscaled layout size
-  const nH = statsEl.offsetHeight || 1;
-  const sx = (e.clientX - r.left) / nW;
-  const sy = (e.clientY - r.top)  / nH;
-  let s = resizing === 'r' ? sx
-        : resizing === 'b' ? sy
-        : Math.max(sx, sy);                          // corner: follow the further axis
-  statsScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, s));
-  applyStatsScale();
+// ── Drag to move / resize (uniform scale, anchored at the opposite side) ──────
+function movePanel(x, y) {
+  statsPos = { x: x - panelDrag.offX, y: y - panelDrag.offY };
+  applyStatsLayout();
 }
 
-function onResizeEnd() {
-  resizing = null;
-  document.removeEventListener('mousemove', onResizeMove);
-  document.removeEventListener('mouseup', onResizeEnd);
+function resizePanel(x, y) {
+  const { dir, w, h, startX, startY, start } = panelDrag;
+  const left = dir.includes('l'), top = dir.includes('t');
+  const horizontal = left || dir.includes('r'), vertical = top || dir.includes('b');
+  const sx = start.scale + (left ? startX - x : x - startX) / w;
+  const sy = start.scale + (top  ? startY - y : y - startY) / h;
+  const s = !vertical ? sx : !horizontal ? sy : Math.max(sx, sy); // corner: follow the further axis
+
+  // The side opposite the handle stays put; don't grow past the display edge.
+  const right = start.x + w * start.scale, bottom = start.y + h * start.scale;
+  const room = Math.min((left ? right : W - start.x) / w, (top ? bottom : H - start.y) / h);
+  statsScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, room, s));
+  statsPos = {
+    x: left ? right - w * statsScale : start.x,
+    y: top ? bottom - h * statsScale : start.y,
+  };
+  applyStatsLayout();
+}
+
+function onPanelDragMove(e) {
+  if (!(e.buttons & 1)) {
+    // Moving the window to another display can emit a stray button-less move; ignore it.
+    // Otherwise the button was released where we couldn't see it.
+    if (Date.now() - displayChangedAt > 300) endPanelDrag();
+    return;
+  }
+  if (panelDrag.mode === 'move') movePanel(e.clientX, e.clientY);
+  else resizePanel(e.clientX, e.clientY);
+}
+
+function endPanelDrag() {
+  if (!panelDrag) return;
+  const { x, y } = fittedLayout();
+  statsPos = { x, y };
+  panelDrag = null;
+  document.removeEventListener('mousemove', onPanelDragMove);
+  document.removeEventListener('mouseup', endPanelDrag);
+  statsEl.classList.remove('dragging');
   localStorage.setItem(SCALE_KEY, String(statsScale));
+  localStorage.setItem(POS_KEY, JSON.stringify(statsPos));
+  updateFollowCursor();
   updateMouseIgnore();
 }
 
-document.querySelectorAll('.resize-handle').forEach(h => {
-  h.addEventListener('mousedown', e => {
-    e.preventDefault();
-    e.stopPropagation();
-    resizing = h.dataset.dir;
-    window.bridge.setIgnoreMouseEvents(false, {});
-    document.addEventListener('mousemove', onResizeMove);
-    document.addEventListener('mouseup', onResizeEnd);
-  });
+statsEl.addEventListener('mousedown', e => {
+  if (e.button !== 0 || e.target.closest('button, input')) return;
+  e.preventDefault();
+  endPanelDrag();
+  const start = fittedLayout();
+  const handle = e.target.closest('.resize-handle');
+  panelDrag = handle
+    ? { mode: 'resize', dir: handle.dataset.dir, start, startX: e.clientX, startY: e.clientY,
+        w: statsEl.offsetWidth, h: statsEl.offsetHeight }
+    : { mode: 'move', offX: e.clientX - start.x, offY: e.clientY - start.y };
+  if (!handle) statsEl.classList.add('dragging');
+  document.addEventListener('mousemove', onPanelDragMove);
+  document.addEventListener('mouseup', endPanelDrag);
+  updateFollowCursor();
+  updateMouseIgnore();
 });
 
 // Show stats panel immediately and enable mouse pass-through on load
-applyStatsScale();
+applyStatsLayout();
 statsEl.classList.add('visible');
 updateSliderFill();
 window.bridge.setIgnoreMouseEvents(true, { forward: true });

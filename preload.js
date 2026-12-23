@@ -2,6 +2,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('bridge', {
   whipCrack: () => ipcRenderer.send('whip-crack'),
+  setFollowCursor: (active) => ipcRenderer.send('follow-cursor', active),
+  onDisplayChanged: (fn) => ipcRenderer.on('display-changed', (_, data) => fn(data)),
   hideOverlay: () => ipcRenderer.send('hide-overlay'),
   setIgnoreMouseEvents: (ignore, opts) => ipcRenderer.send('set-ignore-mouse-events', ignore, opts),
   setVolume: (v) => ipcRenderer.send('set-volume', v),
