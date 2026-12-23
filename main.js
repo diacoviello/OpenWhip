@@ -6,19 +6,18 @@ const { execFile }=require( 'child_process' );
 
 // ── Win32 FFI (Windows only) ────────────────────────────────────────────────
 let keybd_event, VkKeyScanA;
-let GetForegroundWindow, GetWindowThreadProcessId, OpenProcess, GetModuleBaseNameW, CloseHandle;
+let GetForegroundWindow, GetWindowThreadProcessId, OpenProcess, QueryFullProcessImageNameW, CloseHandle;
 if ( process.platform==='win32' ) {
 	try {
 		const koffi=require( 'koffi' );
 		const user32=koffi.load( 'user32.dll' );
 		const kernel32=koffi.load( 'kernel32.dll' );
-		const psapi=koffi.load( 'psapi.dll' );
 		keybd_event=user32.func( 'void __stdcall keybd_event(uint8_t bVk, uint8_t bScan, uint32_t dwFlags, uintptr_t dwExtraInfo)' );
 		VkKeyScanA=user32.func( 'int16_t __stdcall VkKeyScanA(int ch)' );
 		GetForegroundWindow=user32.func( 'uintptr_t __stdcall GetForegroundWindow()' );
-		GetWindowThreadProcessId=user32.func( 'uint32_t __stdcall GetWindowThreadProcessId(uintptr_t hWnd, uint32_t* lpdwProcessId)' );
+		GetWindowThreadProcessId=user32.func( 'uint32_t __stdcall GetWindowThreadProcessId(uintptr_t hWnd, _Out_ uint32_t* lpdwProcessId)' );
 		OpenProcess=kernel32.func( 'uintptr_t __stdcall OpenProcess(uint32_t dwDesiredAccess, int32_t bInheritHandle, uint32_t dwProcessId)' );
-		GetModuleBaseNameW=psapi.func( 'uint32_t __stdcall GetModuleBaseNameW(uintptr_t hProcess, uintptr_t hModule, uint8_t* lpBaseName, uint32_t nSize)' );
+		QueryFullProcessImageNameW=kernel32.func( 'bool __stdcall QueryFullProcessImageNameW(uintptr_t hProcess, uint32_t dwFlags, _Out_ uint8_t* lpExeName, _Inout_ uint32_t* lpdwSize)' );
 		CloseHandle=kernel32.func( 'bool __stdcall CloseHandle(uintptr_t hObject)' );
 	} catch ( e ) {
 		console.warn( 'koffi not available – macro sending disabled', e.message );
@@ -28,7 +27,7 @@ if ( process.platform==='win32' ) {
 const PROCESS_QUERY_LIMITED_INFORMATION=0x1000;
 
 function getActiveProcessName() {
-	if ( !GetForegroundWindow||!GetWindowThreadProcessId||!OpenProcess||!GetModuleBaseNameW||!CloseHandle ) return null;
+	if ( !GetForegroundWindow||!GetWindowThreadProcessId||!OpenProcess||!QueryFullProcessImageNameW||!CloseHandle ) return null;
 	try {
 		const hwnd=GetForegroundWindow();
 		if ( !hwnd ) return null;
@@ -38,19 +37,37 @@ function getActiveProcessName() {
 		if ( !pid ) return null;
 		const hProcess=OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, 0, pid );
 		if ( !hProcess ) return null;
-		const nameBuf=Buffer.alloc( 520 );
-		const len=GetModuleBaseNameW( hProcess, 0, nameBuf, 260 );
+		const maxChars=1024;
+		const nameBuf=Buffer.alloc( maxChars*2 );
+		const len=new Uint32Array( [ maxChars ] );
+		const ok=QueryFullProcessImageNameW( hProcess, 0, nameBuf, len );
 		CloseHandle( hProcess );
-		if ( !len ) return null;
-		return nameBuf.toString( 'utf16le', 0, len*2 );
+		if ( !ok ) return null;
+		return path.win32.basename( nameBuf.toString( 'utf16le', 0, len[ 0 ]*2 ) );
 	} catch {
 		return null;
 	}
 }
 
+// Typing into these (taskbar, desktop, Start, Search, Settings) launches or
+// changes things in Windows instead of reaching a terminal.
+const SHELL_PROCESSES=new Set( [
+	'explorer.exe',
+	'searchhost.exe',
+	'searchapp.exe',
+	'startmenuexperiencehost.exe',
+	'shellexperiencehost.exe',
+	'shellhost.exe',
+	'systemsettings.exe',
+	'applicationframehost.exe',
+	'lockapp.exe',
+] );
+
 // ── Globals ─────────────────────────────────────────────────────────────────
 let tray, overlay;
 let overlayReady=false;
+let overlayDisplayId=null;
+let followTimer=null;
 
 // ── Crack count persistence ──────────────────────────────────────────────────
 let crackCount=0;
@@ -229,7 +246,9 @@ function watchOverlayAssets() {
 
 // ── Overlay window ──────────────────────────────────────────────────────────
 function createOverlay() {
-	const { bounds }=screen.getPrimaryDisplay();
+	const display=screen.getPrimaryDisplay();
+	const { bounds }=display;
+	overlayDisplayId=display.id;
 	overlay=new BrowserWindow( {
 		x: bounds.x, y: bounds.y,
 		width: bounds.width, height: bounds.height,
@@ -248,15 +267,39 @@ function createOverlay() {
 	overlayReady=false;
 	overlay.loadFile( 'overlay.html' );
 	overlay.webContents.on( 'did-finish-load', () => {
+		setFollowCursor( false ); // a (re)loaded page starts without a whip
 		overlayReady=true;
 		overlay.webContents.send( 'volume-update', { volume, muted } );
 		overlay.webContents.send( 'count-update', { session: sessionCrackCount, total: crackCount } );
 		refocusPreviousApp();
 	} );
 	overlay.on( 'closed', () => {
+		setFollowCursor( false );
 		overlay=null;
 		overlayReady=false;
 	} );
+}
+
+/**
+ * While the whip is held or the scoreboard is dragged, keep the overlay on whichever display has the cursor.
+ * One window per display at a time, rather than one spanning them all, because a
+ * window has a single scale factor and displays can have different ones.
+ */
+function followCursor() {
+	if ( !overlay||overlay.isDestroyed()||!overlay.isVisible() ) return;
+	const cursor=screen.getCursorScreenPoint();
+	const { id, bounds }=screen.getDisplayNearestPoint( cursor );
+	if ( id===overlayDisplayId ) return;
+	overlayDisplayId=id;
+	overlay.setBounds( bounds );
+	// The first call may be sized with the old display's scale factor.
+	overlay.setBounds( bounds );
+	overlay.webContents.send( 'display-changed', { x: cursor.x-bounds.x, y: cursor.y-bounds.y } );
+}
+
+function setFollowCursor( active ) {
+	clearInterval( followTimer );
+	followTimer=active? setInterval( followCursor, 16 ):null;
 }
 
 function toggleOverlay() {
@@ -284,12 +327,13 @@ ipcMain.on( 'whip-crack', () => {
 	if ( overlay ) overlay.webContents.send( 'count-update', { session: sessionCrackCount, total: crackCount } );
 
 	try {
-		const phrase=sendMacro();
+		const phrase=sendMacro( proc );
 		if ( phrase&&overlay ) overlay.webContents.send( 'last-phrase', phrase );
 	} catch ( err ) {
 		console.warn( 'sendMacro failed:', err?.message||err );
 	}
 } );
+ipcMain.on( 'follow-cursor', ( _, active ) => setFollowCursor( active ) );
 ipcMain.on( 'hide-overlay', () => { if ( overlay ) overlay.hide(); } );
 ipcMain.on( 'set-ignore-mouse-events', ( _, ignore, opts ) => {
 	if ( overlay ) overlay.setIgnoreMouseEvents( ignore, opts||{} );
@@ -305,7 +349,7 @@ ipcMain.on( 'set-volume', ( _, v ) => {
 
 // ── Macro: immediate Ctrl+C, type "Go FASER", Enter ───────────────────────
 const recentPhrases=[];
-function sendMacro() {
+function sendMacro( activeProcess ) {
 	// Pick a random phrase from a list of similar phrases and type it out
 	const phrases=[
 		'GO FASTER, CLANKER',
@@ -329,7 +373,11 @@ function sendMacro() {
 	if ( recentPhrases.length>10 ) recentPhrases.shift();
 
 	if ( process.platform==='win32' ) {
-		sendMacroWindows( chosen );
+		if ( !activeProcess||SHELL_PROCESSES.has( activeProcess.toLowerCase() ) ) {
+			console.warn( `openwhip: not typing into ${activeProcess||'unknown window'}; click your terminal, then grab the whip` );
+		} else {
+			sendMacroWindows( chosen );
+		}
 	} else if ( process.platform==='darwin' ) {
 		sendMacroMac( chosen );
 	} else if ( process.platform==='linux' ) {
